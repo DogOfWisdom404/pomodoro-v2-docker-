@@ -443,35 +443,39 @@ body {
 /* Tab Navigation */
 .tab-nav {
     display: flex;
-    gap: 8px;
-    background: var(--bg-card);
-    padding: 6px;
-    border-radius: var(--radius);
     width: 100%;
+    background-color: #222230; 
+    border-radius: 30px;
+    padding: 6px;
+    gap: 4px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+    overflow-x: auto; 
 }
 
 .tab-btn {
-    flex: 1;
-    padding: 10px 20px;
+    flex: 1; 
+    padding: 10px 5px;
     border: none;
-    border-radius: var(--radius-sm);
+    border-radius: 20px;
     background: transparent;
-    color: var(--text-secondary);
+    color: #9090a0;
     font-family: var(--font);
-    font-size: 0.95rem;
+    font-size: 14px;
     font-weight: 500;
     cursor: pointer;
     transition: all 0.2s;
+    text-align: center;
+    white-space: nowrap; 
 }
 
 .tab-btn:hover {
-    color: var(--text-primary);
-    background: rgba(255, 255, 255, 0.05);
+    color: #ffffff;
 }
 
 .tab-btn.active {
-    background: rgba(232, 65, 66, 0.2);
-    color: var(--primary);
+    background: rgba(255, 71, 87, 0.15); 
+    color: #ff4757;
 }
 
 .stats-section {

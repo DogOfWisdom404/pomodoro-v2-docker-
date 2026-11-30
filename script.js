@@ -1,7 +1,166 @@
-/* ========================================
-   Pomodoro Focus — Core JavaScript
-   Timer + Music Player + Stats Tracker
-   ========================================= */
+let currentUserId = localStorage.getItem('pomodoro_user_id') || null;
+let currentUsername = localStorage.getItem('pomodoro_username') || null;
+
+// Βασικά URLs (Δυναμική εύρεση IP)
+const BACKEND_URL = "http://" + window.location.hostname + ":3000";
+const API_URL = BACKEND_URL + "/api/tasks";
+const STATS_API_URL = BACKEND_URL + "/api/stats";
+
+// --- CHART SETUP ---
+let progressChart = null;
+
+async function loadChart() {
+    if (!currentUserId) {
+        if (progressChart) {
+            progressChart.destroy();
+            progressChart = null;
+        }
+        return;
+    }
+
+    try {
+        const chartUrl = API_URL.replace('/tasks', '/daily_stats');
+        
+        const res = await fetch(chartUrl, {
+            headers: { 'user-id': currentUserId }
+        });
+        const data = await res.json();
+        
+        if (!data || data.length === 0) return;
+
+        const labels = data.map(d => d.display_date);
+        const focusData = data.map(d => Math.round(d.focus_time / 60)); 
+        const tasksData = data.map(d => d.tasks_completed);
+
+        const ctx = document.getElementById('analyticsChart');
+        if (!ctx) return;
+
+        if (progressChart) progressChart.destroy();
+        
+        progressChart = new Chart(ctx.getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: 'Χρόνος (Λεπτά)',
+                        data: focusData,
+                        backgroundColor: 'rgba(255, 71, 87, 0.7)',
+                        borderColor: 'rgba(255, 71, 87, 1)',
+                        borderWidth: 1,
+                        borderRadius: 4
+                    },
+                    {
+                        label: 'Tasks',
+                        data: tasksData,
+                        backgroundColor: 'rgba(108, 92, 231, 0.7)',
+                        borderColor: 'rgba(108, 92, 231, 1)',
+                        borderWidth: 1,
+                        borderRadius: 4
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                scales: {
+                    y: { beginAtZero: true, ticks: { color: '#a0a0b8' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                    x: { ticks: { color: '#a0a0b8' }, grid: { display: false } }
+                },
+                plugins: {
+                    legend: { labels: { color: '#f0f0f5' } }
+                }
+            }
+        });
+    } catch (e) {
+        console.error('Failed to load chart', e);
+    }
+}
+
+async function handleAuth(action) {
+    const user = document.getElementById('authUsername').value.trim();
+    const pass = document.getElementById('authPassword').value.trim();
+    
+    if (!user || !pass) {
+        document.getElementById('authMessage').textContent = 'Συμπληρώστε τα πεδία!';
+        return;
+    }
+
+    try {
+        const res = await fetch(`${BACKEND_URL}/api/${action}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: user, password: pass })
+        });
+        
+        const data = await res.json();
+        if (res.ok) {
+            currentUserId = data.id;
+            currentUsername = data.username;
+            localStorage.setItem('pomodoro_user_id', data.id);
+            localStorage.setItem('pomodoro_username', data.username);
+            updateAuthUI();
+            closeAuthModal();
+            fetchTasks();
+            fetchDatabaseStats();
+        } else {
+            document.getElementById('authMessage').textContent = data.error;
+        }
+    } catch (err) {
+        document.getElementById('authMessage').textContent = 'Σφάλμα σύνδεσης.';
+    }
+}
+
+function logout() {
+    currentUserId = null;
+    currentUsername = null;
+    localStorage.removeItem('pomodoro_user_id');
+    localStorage.removeItem('pomodoro_username');
+    updateAuthUI();
+    
+    // Καθαρισμός δεδομένων από την οθόνη
+    document.getElementById('taskList').innerHTML = ''; 
+    document.getElementById('sessionsCompleted').textContent = '0';
+    document.getElementById('breaksTaken').textContent = '0';
+    document.getElementById('pausesTaken').textContent = '0';
+    document.getElementById('focusTime').textContent = '0h 0m';
+    
+    // Επιστροφή στην αρχική καρτέλα (Timer) ώστε να μην ξεμείνει στο κρυμμένο Leaderboard
+    showTab('timerSection');
+}
+
+function updateAuthUI() {
+    const leaderboardBtn = document.getElementById('leaderboardTabBtn');
+    
+    if (currentUserId) {
+        document.getElementById('guestMenu').style.display = 'none';
+        document.getElementById('loggedInMenu').style.display = 'flex';
+        document.getElementById('currentUsernameText').textContent = currentUsername;
+        
+        // Εμφάνιση του Leaderboard
+        if (leaderboardBtn) leaderboardBtn.style.display = 'inline-block';
+    } else {
+        document.getElementById('guestMenu').style.display = 'block';
+        document.getElementById('loggedInMenu').style.display = 'none';
+        
+        // Απόκρυψη του Leaderboard
+        if (leaderboardBtn) leaderboardBtn.style.display = 'none';
+    }
+}
+
+// Κάλεσε το updateAuthUI() όταν φορτώνει η σελίδα (μέσα στο DOMContentLoaded)
+document.addEventListener('DOMContentLoaded', function() {
+    updateAuthUI();
+    // ... τα υπόλοιπα που είχες εδώ
+});
+
+function openAuthModal() {
+    document.getElementById('authModal').style.display = 'flex';
+}
+
+function closeAuthModal() {
+    document.getElementById('authModal').style.display = 'none';
+    document.getElementById('authMessage').textContent = ''; // Καθαρίζει τυχόν μηνύματα λάθους
+}
 
 const state = {
     timer: {
@@ -28,14 +187,14 @@ let audioPlayer;
 
 // Tab system
 function showTab(tabId) {
-    // Hide all sections
-    document.querySelectorAll('.timer-section, .settings-section, .music-section, .stats-section').forEach(function(el) {
+    // Κρύβει όλα τα sections, συμπεριλαμβανομένου και του νέου .tasks-section
+    document.querySelectorAll('.timer-section, .settings-section, .music-section, .stats-section, .tasks-section').forEach(function(el) {
         el.classList.add('hidden');
     });
-    // Show target
+    // Εμφανίζει αυτό που επιλέξαμε
     var target = document.getElementById(tabId);
     if (target) target.classList.remove('hidden');
-    // Update button active states
+    // Ανανεώνει το ποιο κουμπί φαίνεται πατημένο
     document.querySelectorAll('.tab-btn').forEach(function(btn) {
         var val = btn.getAttribute('data-tab');
         btn.classList.toggle('active', tabId.indexOf(val) !== -1);
@@ -68,6 +227,11 @@ function setStateTimer(mode) {
     state.timer.mode = mode;
     var dur = mode === 'work' ? state.timer.workDuration : state.timer.breakDuration;
     state.timer.timeLeft = dur * 60;
+    
+    // ΝΕΟ: Αποθηκεύουμε τον αρχικό χρόνο αυτού του συγκεκριμένου session
+    // ώστε αν αλλάξουν τα settings να μην επηρεαστεί η καταγραφή.
+    state.timer.sessionTotalTime = dur * 60; 
+    
     updateTimerDisplay();
     updateModeDisplay();
 }
@@ -85,18 +249,31 @@ function runTimer() {
     if (!state.timer.isRunning) return;
     state.timer.timeLeft--;
     updateTimerDisplay();
+    
     if (state.timer.timeLeft <= 0) {
-        // Play alert sound
+        // Ήχος λήξης (με μειωμένη ένταση στο 20%)
         var alertSound = new Audio('assets/Popular Alarm Clock Sound Effect.mp3');
+        alertSound.volume = 0.2; 
         alertSound.play().catch(function(e) { console.warn('Sound playback failed:', e); });
 
-        state.stats.sessionsCompleted++;
+        // ΔΙΟΡΘΩΣΗ: Διαχωρισμός Work και Break
         if (state.timer.mode === 'work') {
-            state.stats.totalFocusTime += state.timer.workDuration * 60;
+            // Τελείωσε το Work. Στέλνουμε 1 session και τον ακριβή χρόνο που κράτησε.
+            updateDatabaseStats({ 
+                sessions: 1, 
+                focus_time: state.timer.sessionTotalTime 
+            });
+            state.timer.mode = 'break';
+        } else {
+            // Τελείωσε το Break. Απλά καταγράφουμε το διάλειμμα.
+            updateDatabaseStats({ breaks: 1 });
+            state.timer.mode = 'work';
         }
-        state.timer.mode = state.timer.mode === 'work' ? 'break' : 'work';
+        
+        // Προετοιμασία επόμενου session
         setStateTimer(state.timer.mode);
     }
+    
     setTimeout(runTimer, 1000);
 }
 
@@ -104,6 +281,9 @@ function pauseTimer() {
     state.timer.isRunning = false;
     document.getElementById('btnIcon').textContent = '\u25B6';
     document.getElementById('btnText').textContent = 'Start';
+    
+    // ΝΕΟ: Ενημέρωση της βάσης για την παύση
+    updateDatabaseStats({ pauses: 1 });
 }
 
 toggleTimer = function() {
@@ -138,20 +318,19 @@ toggleStats = function() {
 };
 
 function updateStatsDisplay() {
-    var sessionsEl = document.getElementById('sessionsCompleted');
-    var focusEl = document.getElementById('focusTime');
-    if (sessionsEl) sessionsEl.textContent = state.stats.sessionsCompleted;
-    if (focusEl) {
-        var h = Math.floor(state.stats.totalFocusTime / 3600);
-        var m = Math.floor((state.stats.totalFocusTime % 3600) / 60);
-        focusEl.textContent = h + 'h ' + m + 'm';
-    }
+    // Αντί να διαβάζει τα τοπικά μηδενικά, καλεί κατευθείαν τη βάση
+    fetchDatabaseStats();
 }
 
-function resetStats() {
-    state.stats.sessionsCompleted = 0;
-    state.stats.totalFocusTime = 0;
-    updateStatsDisplay();
+async function resetStats() {
+    try {
+        // Στέλνει εντολή στο backend να μηδενίσει την PostgreSQL
+        await fetch(`${STATS_API_URL}/reset`, { method: 'POST' });
+        // Φορτώνει τα νέα (μηδενισμένα) δεδομένα στο UI
+        fetchDatabaseStats();
+    } catch (err) {
+        console.error('Failed to reset stats', err);
+    }
 }
 
 // Music functions
@@ -329,6 +508,225 @@ function loadRemotePlaylist() {
         .catch(err => console.warn('Could not load remote playlist:', err));
 }
 
+
+// GET: Ανάκτηση όλων των tasks
+async function fetchTasks() {
+    // Αν είναι guest, δείξε άδεια λίστα και σταμάτα
+    if (!currentUserId) {
+        renderTasks([]);
+        return; 
+    }
+    
+    try {
+        const response = await fetch(API_URL, { headers: { 'user-id': currentUserId } });
+        if (!response.ok) throw new Error('Network response was not ok');
+        const tasks = await response.json();
+        renderTasks(tasks);
+    } catch (err) {
+        console.warn('Αποτυχία φόρτωσης tasks.');
+        renderTasks([]);
+    }
+}
+
+// POST: Δημιουργία νέου task
+async function addTask() {
+    if (!currentUserId) {
+        alert("Παρακαλώ κάντε Login ή Sign Up για να αποθηκεύσετε Tasks!");
+        return;
+    }
+
+    const input = document.getElementById('newTaskInput');
+    const title = input.value.trim();
+    if (!title) return;
+
+    try {
+        const response = await fetch(API_URL, {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                'user-id': currentUserId
+            },
+            body: JSON.stringify({ title: title })
+        });
+        if (response.ok) {
+            input.value = '';
+            fetchTasks(); 
+        }
+    } catch (err) {
+        console.error('Failed to add task', err);
+    }
+}
+
+// PUT: Ενημέρωση κατάστασης (completed/not completed)
+async function toggleTask(id, currentStatus) {
+    if (!currentUserId) return;
+    try {
+        await fetch(`${API_URL}/${id}`, {
+            method: 'PUT',
+            headers: { 
+                'Content-Type': 'application/json',
+                'user-id': currentUserId
+            },
+            body: JSON.stringify({ completed: !currentStatus })
+        });
+        fetchTasks(); // Ανανεώνει τη λίστα με τα Tasks
+        loadChart();  // <--- Ανανεώνει το Γράφημα αμέσως!
+    } catch (err) {
+        console.error('Failed to toggle task', err);
+    }
+}
+
+// DELETE: Διαγραφή task
+async function deleteTask(id) {
+    if (!currentUserId) return;
+    try {
+        await fetch(`${API_URL}/${id}`, {
+            method: 'DELETE',
+            headers: { 'user-id': currentUserId }
+        });
+        fetchTasks();
+    } catch (err) {
+        console.error('Failed to delete task', err);
+    }
+}
+
+// --- STATS FUNCTIONS ---
+
+async function fetchDatabaseStats() {
+    if (!currentUserId) return; // Αν είναι guest δεν κάνουμε τίποτα
+    
+    try {
+        const response = await fetch(STATS_API_URL, { headers: { 'user-id': currentUserId } });
+        const stats = await response.json();
+        
+        document.getElementById('sessionsCompleted').textContent = stats.sessions;
+        document.getElementById('breaksTaken').textContent = stats.breaks;
+        document.getElementById('pausesTaken').textContent = stats.pauses;
+        
+        var h = Math.floor(stats.focus_time / 3600);
+        var m = Math.floor((stats.focus_time % 3600) / 60);
+        document.getElementById('focusTime').textContent = h + 'h ' + m + 'm';
+        
+        // Φορτώνουμε και το γράφημα
+        loadChart(); 
+    } catch (err) {
+        console.error('Failed to load stats', err);
+    }
+}
+
+async function fetchLeaderboard() {
+    if (!currentUserId) return; // Επιπλέον έλεγχος ασφαλείας
+
+    try {
+        const res = await fetch(`${BACKEND_URL}/api/leaderboard`, {
+            headers: { 'user-id': currentUserId } // ΕΔΩ ΕΙΝΑΙ Η ΛΥΣΗ: Στέλνουμε το ID
+        });
+        const data = await res.json();
+        
+        const list = document.getElementById('leaderboardList');
+        if (!list) return;
+        list.innerHTML = '';
+
+        // Έλεγχος αν το data είναι όντως πίνακας (δηλαδή δεν έβγαλε error το backend)
+        if (!Array.isArray(data)) {
+            console.error('Σφάλμα φόρτωσης:', data);
+            return;
+        }
+
+        if (data.length === 0) {
+            list.innerHTML = '<p style="text-align:center; color:#a0a0b8;">Δεν υπάρχουν ακόμα δεδομένα.</p>';
+            return;
+        }
+
+        data.forEach((user, index) => {
+            const h = Math.floor(user.focus_time / 3600);
+            const m = Math.floor((user.focus_time % 3600) / 60);
+            
+            let medal = `#${index + 1}`;
+            if (index === 0) medal = '🥇';
+            if (index === 1) medal = '🥈';
+            if (index === 2) medal = '🥉';
+
+            list.innerHTML += `
+                <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: rgba(255,255,255,0.05); border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); margin-bottom: 8px;">
+                    <div style="display: flex; align-items: center; gap: 15px;">
+                        <span style="font-size: 1.2rem; font-weight: bold; color: #ff4757; width: 30px; text-align: center;">${medal}</span>
+                        <span style="font-size: 1.1rem; color: #f0f0f5; font-weight: 500;">${user.username}</span>
+                    </div>
+                    <div style="text-align: right;">
+                        <span style="display: block; color: #00cec9; font-weight: bold;">${h}h ${m}m</span>
+                        <span style="font-size: 0.8rem; color: #a0a0b8;">${user.sessions} sessions</span>
+                    </div>
+                </div>
+            `;
+        });
+    } catch (err) {
+        console.error('Failed to load leaderboard', err);
+    }
+}
+
+async function updateDatabaseStats(metrics) {
+    if (!currentUserId) return; // Αν ο guest χρησιμοποιεί το χρονόμετρο, δεν στέλνουμε τίποτα στη βάση
+    
+    try {
+        await fetch(STATS_API_URL, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'user-id': currentUserId },
+            body: JSON.stringify(metrics)
+        });
+        fetchDatabaseStats();
+    } catch (err) {
+        console.error('Failed to update stats', err);
+    }
+}
+
+async function resetStats() {
+    if (!currentUserId) {
+        alert("Δεν υπάρχουν αποθηκευμένα στατιστικά για τον Guest.");
+        return;
+    }
+    try {
+        await fetch(`${STATS_API_URL}/reset`, { 
+            method: 'POST',
+            headers: { 'user-id': currentUserId }
+        });
+        fetchDatabaseStats();
+    } catch (err) {
+        console.error('Failed to reset stats', err);
+    }
+}
+
+// RENDER: Εμφάνιση στο DOM
+function renderTasks(tasks) {
+    const list = document.getElementById('taskList');
+    if (!list) return;
+    list.innerHTML = '';
+    
+    tasks.forEach(task => {
+        const li = document.createElement('li');
+        li.style.display = 'flex';
+        li.style.alignItems = 'center';
+        li.style.gap = '10px';
+        li.style.padding = '12px 15px';
+        // Νέα χρώματα: Σκούρο ημιδιαφανές φόντο και λευκό κείμενο
+        li.style.background = 'rgba(0, 0, 0, 0.6)'; 
+        li.style.color = '#ffffff';
+        li.style.marginBottom = '8px';
+        li.style.borderRadius = '8px';
+        li.style.border = '1px solid rgba(255, 255, 255, 0.1)';
+        li.style.boxShadow = '0 4px 6px rgba(0,0,0,0.3)';
+        
+        if (task.completed) li.style.opacity = '0.5';
+
+        li.innerHTML = `
+            <input type="checkbox" style="transform: scale(1.2); cursor: pointer;" ${task.completed ? 'checked' : ''} onchange="toggleTask(${task.id}, ${task.completed})">
+            <span style="flex: 1; font-size: 16px; ${task.completed ? 'text-decoration: line-through; color: #aaa;' : ''}">${task.title}</span>
+            <button class="btn-icon" onclick="deleteTask(${task.id})" style="color: #ff4d4d; background: none; border: none; cursor: pointer; font-size: 18px;">❌</button>
+        `;
+        list.appendChild(li);
+    });
+}
+
 // Initialize on DOM ready
     document.addEventListener('DOMContentLoaded', function() {
         // DEBUG: set background to see if script runs
@@ -357,12 +755,24 @@ function loadRemotePlaylist() {
     updateTimerDisplay();
     updateStatsDisplay();
     updatePlaylist();
+    fetchTasks();
 
+    var taskInput = document.getElementById('newTaskInput');
+    if (taskInput) {
+        taskInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault(); // Αποτρέπει την προεπιλεγμένη συμπεριφορά
+                addTask();
+            }
+        });
+    }
+    
     // Tab navigation
     document.querySelectorAll('.tab-btn').forEach(function(btn) {
         btn.addEventListener('click', function(e) {
             var tabName = btn.getAttribute('data-tab');
             if (tabName === 'analytics') updateStatsDisplay();
+            if (tabName === 'leaderboard') fetchLeaderboard();
             showTab(tabName + 'Section');
         });
     });
@@ -384,5 +794,5 @@ function loadRemotePlaylist() {
             state.timer.breakDuration = parseInt(this.value) || 5;
             setStateTimer(state.timer.mode);
         });
-    }
+    } 
 });
