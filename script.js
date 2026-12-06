@@ -62,6 +62,7 @@ async function loadChart() {
             },
             options: {
                 responsive: true,
+                maintainAspectRatio: false, // fill the .chart-wrap box at any screen size
                 scales: {
                     y: { beginAtZero: true, ticks: { color: '#a0a0b8' }, grid: { color: 'rgba(255,255,255,0.05)' } },
                     x: { ticks: { color: '#a0a0b8' }, grid: { display: false } }
