@@ -39,7 +39,11 @@ body {
     font-family: var(--font);
     color: var(--text-primary);
     min-height: 100vh;
-    overflow: hidden;
+    min-height: 100dvh;
+    /* Allow vertical scrolling so nothing is cut off on short screens
+       (e.g. laptops at 125% scaling or phones in landscape). */
+    overflow-x: hidden;
+    overflow-y: auto;
 }
 
 /* --- Background Video --- */
@@ -76,24 +80,24 @@ body {
 .app {
     position: relative;
     z-index: 1;
-    max-width: 520px;
+    width: 100%;
+    max-width: 560px;
     margin: 0 auto;
-    padding: 40px 20px 60px;
-    min-height: 100vh;
+    padding: clamp(12px, 3vh, 40px) 16px clamp(24px, 4vh, 60px);
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 36px;
+    gap: clamp(14px, 3vh, 36px);
 }
 
 /* --- Header --- */
 .header {
     text-align: center;
-    padding-top: 20px;
+    padding-top: clamp(0px, 1.5vh, 20px);
 }
 
 .logo {
-    font-size: 2.4rem;
+    font-size: clamp(1.6rem, 5vw, 2.4rem);
     font-weight: 700;
     background: linear-gradient(135deg, var(--primary), #ff6b6b);
     -webkit-background-clip: text;
@@ -130,7 +134,8 @@ body {
 }
 
 .timer-display {
-    font-size: 5.5rem;
+    /* Scales with both width and height so it fits phones and short laptop screens */
+    font-size: clamp(3.2rem, min(18vw, 12vh), 5.5rem);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     letter-spacing: 4px;
@@ -148,7 +153,8 @@ body {
 .timer-controls {
     display: flex;
     justify-content: center;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 12px;
 }
 
 /* --- Buttons --- */
@@ -189,9 +195,29 @@ body {
     backdrop-filter: blur(10px);
 }
 
-.btn-secondary:hover {
+.btn-secondary:hover,
+.btn-skip:hover {
     background: rgba(255, 255, 255, 0.1);
     color: var(--text-primary);
+}
+
+/* Skip and danger buttons had no styles before */
+.btn-skip {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+}
+
+.btn-danger {
+    align-self: center;
+    background: rgba(255, 77, 77, 0.15);
+    color: #ff6b6b;
+    border: 1px solid rgba(255, 77, 77, 0.4);
+}
+
+.btn-danger:hover {
+    background: rgba(255, 77, 77, 0.3);
+    color: #fff;
 }
 
 /* --- Settings Section --- */
@@ -272,6 +298,8 @@ body {
 .music-controls {
     display: flex;
     justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 12px;
     margin-bottom: 16px;
 }
@@ -509,4 +537,202 @@ body {
 .stat-label {
     font-size: 0.85rem;
     color: var(--text-secondary);
+}
+
+/* ========================================
+   Responsive layout (phones, tablets, laptops at 125%+ scaling)
+   ========================================= */
+
+/* --- Top bar --- */
+.top-bar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 10px 16px;
+    background: rgba(0, 0, 0, 0.3);
+}
+
+.top-bar #loggedInMenu {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+/* --- Login / Sign-up modal --- */
+.auth-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.7);
+    z-index: 9999;
+    justify-content: center;
+    align-items: center;
+    padding: 16px;
+    backdrop-filter: blur(5px);
+    overflow-y: auto;
+}
+
+.auth-card {
+    display: flex;
+    width: 800px;
+    max-width: 100%;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    background: white;
+    border-radius: 24px;
+    box-shadow: 0 15px 35px rgba(0, 0, 0, 0.4);
+    margin: auto;
+}
+
+.auth-form {
+    flex: 1;
+    min-width: 0;
+    padding: clamp(20px, 5vw, 40px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    color: #333;
+}
+
+.auth-art {
+    flex: 1;
+    min-width: 0;
+    background: #6c5ce7;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 30px;
+}
+
+.auth-art img {
+    max-width: 100%;
+    max-height: 60vh;
+    border-radius: 20px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+    border: 4px solid rgba(255, 255, 255, 0.2);
+}
+
+.auth-buttons {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.auth-buttons button {
+    flex: 1 1 120px;
+}
+
+/* --- Tasks --- */
+.task-input-container {
+    flex-wrap: wrap;
+}
+
+.task-input-container input {
+    min-width: 0;
+}
+
+.task-list span {
+    word-break: break-word;
+}
+
+/* --- Analytics --- */
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.chart-card {
+    width: 100%;
+    background: rgba(0, 0, 0, 0.2);
+    padding: 15px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.chart-card h3 {
+    text-align: center;
+    margin-bottom: 15px;
+    font-size: 1rem;
+    color: var(--text-secondary);
+}
+
+.chart-wrap {
+    position: relative;
+    width: 100%;
+    height: clamp(180px, 30vh, 280px);
+}
+
+/* --- Short screens: laptops at 125%/150% scaling, landscape phones --- */
+@media (max-height: 800px) {
+    .subtitle { display: none; }
+    .logo { margin-bottom: 0; }
+    .timer-display { margin-bottom: 18px; }
+    .tab-nav { margin-bottom: 0; }
+    .music-section,
+    .stats-section,
+    .settings-section { padding: 16px; }
+    .section-title { margin-bottom: 12px; }
+    .footer { display: none; }
+    .header { padding-top: 0; }
+    .logo { font-size: clamp(1.4rem, 4vw, 2rem); }
+    .btn-play { width: 48px; height: 48px; }
+    .btn-icon { width: 40px; height: 40px; }
+    .music-controls,
+    .playback-container,
+    .now-playing { margin-bottom: 10px; }
+}
+
+/* Long lists scroll inside their card instead of stretching the page */
+.playlist,
+.task-list,
+#leaderboardList {
+    max-height: clamp(160px, 38vh, 420px);
+    overflow-y: auto;
+    padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.playlist-item { flex-shrink: 0; }
+
+/* --- Tablets and phones --- */
+@media (max-width: 680px) {
+    .auth-art { display: none; }   /* hide the penguin, keep the form */
+}
+
+/* --- Phones --- */
+@media (max-width: 480px) {
+    .tab-nav {
+        border-radius: 16px;
+        scrollbar-width: none;
+    }
+    .tab-nav::-webkit-scrollbar { display: none; }
+    .tab-btn {
+        flex: 0 0 auto;
+        padding: 10px 12px;
+        font-size: 13px;
+    }
+
+    .btn { padding: 12px 20px; font-size: 0.95rem; }
+    .timer-controls .btn { flex: 1 1 90px; justify-content: center; }
+
+    .volume-slider { width: 100%; max-width: 220px; }
+    .playback-container { gap: 8px; }
+
+    .stat-number { font-size: 1.25rem; }
+    .stats-grid { gap: 12px; }
+
+    .setting-row { gap: 12px; }
+    .top-bar { font-size: 0.9rem; }
+}
+
+/* Bigger tap targets on touch devices */
+@media (pointer: coarse) {
+    .tab-btn { min-height: 44px; }
+    .playlist-item { min-height: 48px; }
+}
+
+/* Wider than a phone: show the 4 stats in one row to save height */
+@media (min-width: 481px) {
+    .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
