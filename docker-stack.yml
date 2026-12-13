@@ -1,26 +1,41 @@
+# ---------------------------------------------------------------------------
+# Docker Swarm stack.
+#   1. ./scripts/init-secrets.sh        (or .\scripts\init-secrets.ps1)
+#   2. docker stack deploy -c docker-stack.yml pomodoro
+#   3. open http://localhost
+# ---------------------------------------------------------------------------
 version: '3.8'
 
 services:
   frontend:
-    image: pomodoro-website-frontend:latest
+    image: dogofwisdom404/pomodoro-frontend:v2
     ports:
-      - "80:80"
+      - "80:80"                      # only the frontend is public
     networks:
       - app-network
     deploy:
       replicas: 2
+      update_config:
+        parallelism: 1
+        order: start-first           # start the new replica before stopping the old one
       restart_policy:
         condition: on-failure
 
   backend:
-    image: dogofwisdom404/pomodoro-backend:v1
-    ports:
-      - "3000:3000"
+    image: dogofwisdom404/pomodoro-backend:v2
+    # No published port: nginx reaches it as http://backend:3000 and Swarm
+    # load-balances across the replicas.
     environment:
       DB_HOST: db
       DB_USER: myuser
-      DB_PASSWORD: mypassword
       DB_NAME: pomodoro
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      JWT_SECRET_FILE: /run/secrets/jwt_secret   # same secret on every replica
+      DEMO_USER: demo
+      DEMO_PASSWORD: demo12345
+    secrets:
+      - db_password
+      - jwt_secret
     networks:
       - app-network
     deploy:
@@ -28,6 +43,7 @@ services:
       update_config:
         parallelism: 1
         delay: 5s
+        order: start-first
       restart_policy:
         condition: on-failure
 
@@ -35,8 +51,10 @@ services:
     image: postgres:15-alpine
     environment:
       POSTGRES_USER: myuser
-      POSTGRES_PASSWORD: mypassword
       POSTGRES_DB: pomodoro
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -46,6 +64,12 @@ services:
       placement:
         constraints:
           - node.role == manager
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  jwt_secret:
+    file: ./secrets/jwt_secret.txt
 
 networks:
   app-network:
