@@ -1,7 +1,7 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
-const { Pool } = require('pg');
+const { Pool, Client } = require('pg');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
@@ -31,13 +31,107 @@ const SESSION_DAYS = 7;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true'; // set to true behind HTTPS
 const BCRYPT_ROUNDS = 10;
 
-const pool = new Pool({
+// ---------------------------------------------------------------------------
+// Database access with automatic primary discovery.
+//
+// DB_HOSTS lists every PostgreSQL node (e.g. "db1,db2"). Exactly one of them is
+// the writable primary; the others are read-only replicas. We connect to
+// whichever node answers pg_is_in_recovery() = false. If the primary dies and an
+// operator promotes a replica, the next failed query makes us look again and
+// we move to the new primary without restarting the backend.
+// ---------------------------------------------------------------------------
+const DB_HOSTS = (process.env.DB_HOSTS || process.env.DB_HOST || 'db')
+    .split(',').map((h) => h.trim()).filter(Boolean);
+
+const dbConfig = {
     user: process.env.DB_USER || 'postgres',
-    host: process.env.DB_HOST || 'db',
     database: process.env.DB_NAME || 'pomodoro',
     password: readSecret('DB_PASSWORD', 'password'),
     port: Number(process.env.DB_PORT) || 5432,
-});
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Errors that mean "this connection/node is gone or no longer writable".
+const RETRYABLE_CODES = new Set([
+    'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH',
+    '57P01', '57P02', '57P03',   // server shutting down / crashed / starting up
+    '08000', '08003', '08006',   // connection failures
+    '25006',                     // "cannot execute ... in a read-only transaction" (we hit a replica)
+]);
+const isRetryable = (err) =>
+    RETRYABLE_CODES.has(err.code) ||
+    /Connection terminated|timeout exceeded when trying to connect/i.test(err.message || '');
+
+let activePool = null;
+let discovering = null;
+
+async function findPrimary() {
+    for (const host of DB_HOSTS) {
+        const probe = new Client({ ...dbConfig, host, connectionTimeoutMillis: 2000 });
+        try {
+            await probe.connect();
+            const { rows } = await probe.query('SELECT pg_is_in_recovery() AS replica');
+            await probe.end();
+            if (!rows[0].replica) return host;
+        } catch (err) {
+            await probe.end().catch(() => {});
+        }
+    }
+    return null;
+}
+
+function getPool() {
+    if (activePool) return Promise.resolve(activePool);
+    if (!discovering) {
+        discovering = (async () => {
+            const host = await findPrimary();
+            if (!host) throw Object.assign(
+                new Error(`no writable PostgreSQL primary found among: ${DB_HOSTS.join(', ')}`),
+                { code: 'ECONNREFUSED' });
+            const p = new Pool({
+                ...dbConfig, host, max: 10,
+                connectionTimeoutMillis: 3000,
+                statement_timeout: 8000,   // never hang forever (e.g. waiting for a missing sync replica)
+            });
+            p.on('error', (err) => console.error('pg pool error:', err.message));
+            activePool = p;
+            console.log(`🗄️  Using PostgreSQL primary: ${host}`);
+            return p;
+        })().finally(() => { discovering = null; });
+    }
+    return discovering;
+}
+
+function dropPool() {
+    const p = activePool;
+    activePool = null;
+    if (p) p.end().catch(() => {});
+}
+
+// Retry a few times, re-discovering the primary in between.
+async function withPrimary(action) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await action(await getPool());
+        } catch (err) {
+            if (attempt < 3 && isRetryable(err)) {
+                console.warn(`⚠️  database error (${err.code || err.message}), looking for the primary again...`);
+                dropPool();
+                await sleep(500 * (attempt + 1));
+                continue;
+            }
+            throw err;
+        }
+    }
+}
+
+// Drop-in replacement for a pg Pool as used by the routes below.
+const pool = {
+    query: (text, params) => withPrimary((p) => p.query(text, params)),
+    connect: () => withPrimary((p) => p.connect()),
+    end: async () => { const p = activePool; activePool = null; if (p) await p.end(); },
+};
 
 const app = express();
 app.set('trust proxy', 1); // we sit behind the nginx frontend (needed for per-client rate limiting)
@@ -76,8 +170,6 @@ const SCHEMA_SQL = `
     );
 `;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 async function initDb() {
     // The database container may still be starting: retry instead of giving up.
     for (let attempt = 1; ; attempt++) {
@@ -87,7 +179,15 @@ async function initDb() {
             // Advisory lock: with 3 replicas booting at once, only one runs the schema at a time.
             await client.query('SELECT pg_advisory_lock(727274)');
             try {
+                // "synchronous_commit = local": creating the schema must not wait for a
+                // replica that may not be attached yet during the very first boot.
+                await client.query('BEGIN');
+                await client.query('SET LOCAL synchronous_commit = local');
                 await client.query(SCHEMA_SQL);
+                await client.query('COMMIT');
+            } catch (err) {
+                await client.query('ROLLBACK').catch(() => {});
+                throw err;
             } finally {
                 await client.query('SELECT pg_advisory_unlock(727274)');
             }
