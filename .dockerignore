@@ -1,0 +1,9 @@
+.git
+.claude
+secrets
+backend
+*.md
+docker-compose.yml
+docker-stack.yml
+Dockerfile
+scripts

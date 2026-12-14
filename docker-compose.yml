@@ -1,42 +1,47 @@
-version: '3.8'
-
+# ---------------------------------------------------------------------------
+# Docker Compose: single-machine setup for development / quick demo.
+#   docker compose up --build        ->  http://localhost
+# The credentials below are DEV-ONLY defaults. For anything real, use the
+# Swarm stack (docker-stack.yml), which keeps secrets in Docker secrets.
+# ---------------------------------------------------------------------------
 services:
   db:
     image: postgres:15-alpine
-    container_name: pomodoro_db
     environment:
       POSTGRES_USER: myuser
-      POSTGRES_PASSWORD: mypassword
+      POSTGRES_PASSWORD: mypassword      # dev only
       POSTGRES_DB: pomodoro
-    ports:
-      - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data  # data survives container restarts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U myuser -d pomodoro"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     networks:
       - app-network
 
   backend:
     build: ./backend
-    container_name: pomodoro_backend
     environment:
-      - DB_HOST=db
-      - DB_USER=myuser
-      - DB_PASSWORD=mypassword
-      - DB_NAME=pomodoro
-      - DB_PORT=5432
-      - PORT=3000
-    ports:
-      - "3000:3000"
+      DB_HOST: db
+      DB_USER: myuser
+      DB_PASSWORD: mypassword            # dev only
+      DB_NAME: pomodoro
+      JWT_SECRET: dev-only-secret-change-me-0123456789
+      DEMO_USER: demo                    # demo account for trying the app
+      DEMO_PASSWORD: demo12345
+      PORT: 3000
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     networks:
-      - app-network
+      - app-network                      # not published: only reachable through nginx
 
   frontend:
     build: .
-    container_name: pomodoro_frontend
     ports:
-      - "80:80"
+      - "80:80"                          # the ONLY public entry point
     depends_on:
       - backend
     networks:

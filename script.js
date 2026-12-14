@@ -1,10 +1,51 @@
-let currentUserId = localStorage.getItem('pomodoro_user_id') || null;
-let currentUsername = localStorage.getItem('pomodoro_username') || null;
+// Who is logged in. This is only UI state: the real session is a signed,
+// httpOnly cookie set by the server, which JavaScript cannot read or forge.
+let currentUserId = null;
+let currentUsername = null;
 
-// Βασικά URLs (Δυναμική εύρεση IP)
-const BACKEND_URL = "http://" + window.location.hostname + ":3000";
+// The API is served from the same origin (nginx forwards /api to the backend).
+const BACKEND_URL = "";
 const API_URL = BACKEND_URL + "/api/tasks";
 const STATS_API_URL = BACKEND_URL + "/api/stats";
+
+// fetch() wrapper for API calls: if the server says our session is no longer
+// valid (401) while we think we are logged in, drop back to guest mode.
+async function apiFetch(url, options) {
+    const res = await fetch(url, options);
+    if (res.status === 401 && currentUserId) {
+        sessionExpired();
+    }
+    return res;
+}
+
+function sessionExpired() {
+    logout(false);
+    alert('Η σύνδεσή σας έληξε. Παρακαλώ κάντε ξανά login.');
+}
+
+// Escape user-provided text before putting it into innerHTML (prevents XSS).
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+
+// On page load: ask the server whether our cookie is still a valid session.
+async function restoreSession() {
+    try {
+        const res = await fetch(BACKEND_URL + '/api/me');
+        if (res.ok) {
+            const me = await res.json();
+            currentUserId = me.id;
+            currentUsername = me.username;
+        }
+    } catch (err) {
+        console.warn('Could not reach the server to restore the session.');
+    }
+    updateAuthUI();
+    fetchTasks();
+    fetchDatabaseStats();
+}
 
 // --- CHART SETUP ---
 let progressChart = null;
@@ -21,8 +62,8 @@ async function loadChart() {
     try {
         const chartUrl = API_URL.replace('/tasks', '/daily_stats');
         
-        const res = await fetch(chartUrl, {
-            headers: { 'user-id': currentUserId }
+        const res = await apiFetch(chartUrl, {
+            credentials: 'same-origin'
         });
         const data = await res.json();
         
@@ -97,8 +138,6 @@ async function handleAuth(action) {
         if (res.ok) {
             currentUserId = data.id;
             currentUsername = data.username;
-            localStorage.setItem('pomodoro_user_id', data.id);
-            localStorage.setItem('pomodoro_username', data.username);
             updateAuthUI();
             closeAuthModal();
             fetchTasks();
@@ -111,11 +150,10 @@ async function handleAuth(action) {
     }
 }
 
-function logout() {
+function logout(callServer = true) {
+    if (callServer) fetch(BACKEND_URL + '/api/logout', { method: 'POST' }).catch(() => {});
     currentUserId = null;
     currentUsername = null;
-    localStorage.removeItem('pomodoro_user_id');
-    localStorage.removeItem('pomodoro_username');
     updateAuthUI();
     
     // Καθαρισμός δεδομένων από την οθόνη
@@ -326,7 +364,7 @@ function updateStatsDisplay() {
 async function resetStats() {
     try {
         // Στέλνει εντολή στο backend να μηδενίσει την PostgreSQL
-        await fetch(`${STATS_API_URL}/reset`, { method: 'POST' });
+        await apiFetch(`${STATS_API_URL}/reset`, { method: 'POST' });
         // Φορτώνει τα νέα (μηδενισμένα) δεδομένα στο UI
         fetchDatabaseStats();
     } catch (err) {
@@ -519,7 +557,7 @@ async function fetchTasks() {
     }
     
     try {
-        const response = await fetch(API_URL, { headers: { 'user-id': currentUserId } });
+        const response = await apiFetch(API_URL, { credentials: 'same-origin' });
         if (!response.ok) throw new Error('Network response was not ok');
         const tasks = await response.json();
         renderTasks(tasks);
@@ -541,11 +579,10 @@ async function addTask() {
     if (!title) return;
 
     try {
-        const response = await fetch(API_URL, {
+        const response = await apiFetch(API_URL, {
             method: 'POST',
             headers: { 
-                'Content-Type': 'application/json',
-                'user-id': currentUserId
+                'Content-Type': 'application/json'
             },
             body: JSON.stringify({ title: title })
         });
@@ -562,11 +599,10 @@ async function addTask() {
 async function toggleTask(id, currentStatus) {
     if (!currentUserId) return;
     try {
-        await fetch(`${API_URL}/${id}`, {
+        await apiFetch(`${API_URL}/${id}`, {
             method: 'PUT',
             headers: { 
-                'Content-Type': 'application/json',
-                'user-id': currentUserId
+                'Content-Type': 'application/json'
             },
             body: JSON.stringify({ completed: !currentStatus })
         });
@@ -581,9 +617,9 @@ async function toggleTask(id, currentStatus) {
 async function deleteTask(id) {
     if (!currentUserId) return;
     try {
-        await fetch(`${API_URL}/${id}`, {
+        await apiFetch(`${API_URL}/${id}`, {
             method: 'DELETE',
-            headers: { 'user-id': currentUserId }
+            credentials: 'same-origin'
         });
         fetchTasks();
     } catch (err) {
@@ -597,7 +633,7 @@ async function fetchDatabaseStats() {
     if (!currentUserId) return; // Αν είναι guest δεν κάνουμε τίποτα
     
     try {
-        const response = await fetch(STATS_API_URL, { headers: { 'user-id': currentUserId } });
+        const response = await apiFetch(STATS_API_URL, { credentials: 'same-origin' });
         const stats = await response.json();
         
         document.getElementById('sessionsCompleted').textContent = stats.sessions;
@@ -619,8 +655,8 @@ async function fetchLeaderboard() {
     if (!currentUserId) return; // Επιπλέον έλεγχος ασφαλείας
 
     try {
-        const res = await fetch(`${BACKEND_URL}/api/leaderboard`, {
-            headers: { 'user-id': currentUserId } // ΕΔΩ ΕΙΝΑΙ Η ΛΥΣΗ: Στέλνουμε το ID
+        const res = await apiFetch(`${BACKEND_URL}/api/leaderboard`, {
+            credentials: 'same-origin'
         });
         const data = await res.json();
         
@@ -652,7 +688,7 @@ async function fetchLeaderboard() {
                 <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: rgba(255,255,255,0.05); border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); margin-bottom: 8px;">
                     <div style="display: flex; align-items: center; gap: 15px;">
                         <span style="font-size: 1.2rem; font-weight: bold; color: #ff4757; width: 30px; text-align: center;">${medal}</span>
-                        <span style="font-size: 1.1rem; color: #f0f0f5; font-weight: 500;">${user.username}</span>
+                        <span style="font-size: 1.1rem; color: #f0f0f5; font-weight: 500;">${escapeHtml(user.username)}</span>
                     </div>
                     <div style="text-align: right;">
                         <span style="display: block; color: #00cec9; font-weight: bold;">${h}h ${m}m</span>
@@ -670,9 +706,9 @@ async function updateDatabaseStats(metrics) {
     if (!currentUserId) return; // Αν ο guest χρησιμοποιεί το χρονόμετρο, δεν στέλνουμε τίποτα στη βάση
     
     try {
-        await fetch(STATS_API_URL, {
+        await apiFetch(STATS_API_URL, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json', 'user-id': currentUserId },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(metrics)
         });
         fetchDatabaseStats();
@@ -687,9 +723,9 @@ async function resetStats() {
         return;
     }
     try {
-        await fetch(`${STATS_API_URL}/reset`, { 
+        await apiFetch(`${STATS_API_URL}/reset`, { 
             method: 'POST',
-            headers: { 'user-id': currentUserId }
+            credentials: 'same-origin'
         });
         fetchDatabaseStats();
     } catch (err) {
@@ -721,7 +757,7 @@ function renderTasks(tasks) {
 
         li.innerHTML = `
             <input type="checkbox" style="transform: scale(1.2); cursor: pointer;" ${task.completed ? 'checked' : ''} onchange="toggleTask(${task.id}, ${task.completed})">
-            <span style="flex: 1; font-size: 16px; ${task.completed ? 'text-decoration: line-through; color: #aaa;' : ''}">${task.title}</span>
+            <span style="flex: 1; font-size: 16px; ${task.completed ? 'text-decoration: line-through; color: #aaa;' : ''}">${escapeHtml(task.title)}</span>
             <button class="btn-icon" onclick="deleteTask(${task.id})" style="color: #ff4d4d; background: none; border: none; cursor: pointer; font-size: 18px;">❌</button>
         `;
         list.appendChild(li);
@@ -756,7 +792,7 @@ function renderTasks(tasks) {
     updateTimerDisplay();
     updateStatsDisplay();
     updatePlaylist();
-    fetchTasks();
+    restoreSession();
 
     var taskInput = document.getElementById('newTaskInput');
     if (taskInput) {
