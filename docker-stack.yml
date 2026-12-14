@@ -1,14 +1,22 @@
 # ---------------------------------------------------------------------------
-# Docker Swarm stack.
-#   1. ./scripts/init-secrets.sh        (or .\scripts\init-secrets.ps1)
-#   2. docker stack deploy -c docker-stack.yml pomodoro
-#   3. open http://localhost
+# Docker Swarm stack with a replicated PostgreSQL database.
+#
+#   1. ./scripts/init-secrets.sh          (or .\scripts\init-secrets.ps1)
+#   2. label the nodes that may host the database (see README / docs/REPLICATION.md)
+#        single node :  docker node update --label-add db1=true --label-add db2=true <node>
+#        multi node  :  docker node update --label-add db1=true <nodeA>
+#                       docker node update --label-add db2=true <nodeB>
+#   3. docker stack deploy -c docker-stack.yml pomodoro
+#   4. open http://localhost
+#
+# IMAGE_PREFIX is where the images are pulled from (default: Docker Hub account).
 # ---------------------------------------------------------------------------
 version: '3.8'
 
 services:
+  # --- Web tier: stateless, any node, load-balanced by the Swarm routing mesh ---
   frontend:
-    image: dogofwisdom404/pomodoro-frontend:v2
+    image: ${IMAGE_PREFIX:-dogofwisdom404}/pomodoro-frontend:v2
     ports:
       - "80:80"                      # only the frontend is public
     networks:
@@ -21,16 +29,15 @@ services:
       restart_policy:
         condition: on-failure
 
+  # --- API tier: stateless, 3 replicas; they all share the same JWT secret ---
   backend:
-    image: dogofwisdom404/pomodoro-backend:v2
-    # No published port: nginx reaches it as http://backend:3000 and Swarm
-    # load-balances across the replicas.
+    image: ${IMAGE_PREFIX:-dogofwisdom404}/pomodoro-backend:v3
     environment:
-      DB_HOST: db
+      DB_HOSTS: db1,db2              # the backend finds the writable primary among these
       DB_USER: myuser
       DB_NAME: pomodoro
       DB_PASSWORD_FILE: /run/secrets/db_password
-      JWT_SECRET_FILE: /run/secrets/jwt_secret   # same secret on every replica
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
       DEMO_USER: demo
       DEMO_PASSWORD: demo12345
     secrets:
@@ -47,9 +54,14 @@ services:
       restart_policy:
         condition: on-failure
 
-  db:
-    image: postgres:15-alpine
+  # --- Data tier: PostgreSQL primary (db1) + streaming replica (db2) ---
+  # DB_ROLE only matters on the FIRST start of an empty volume. Each node is
+  # pinned to a labelled machine because its data lives in a local volume.
+  db1:
+    image: ${IMAGE_PREFIX:-dogofwisdom404}/pomodoro-db:v1
     environment:
+      DB_ROLE: primary
+      DB_SYNC: "on"                  # primary waits for the replica to confirm each commit
       POSTGRES_USER: myuser
       POSTGRES_DB: pomodoro
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
@@ -63,7 +75,28 @@ services:
       replicas: 1
       placement:
         constraints:
-          - node.role == manager
+          - node.labels.db1 == true
+
+  db2:
+    image: ${IMAGE_PREFIX:-dogofwisdom404}/pomodoro-db:v1
+    environment:
+      DB_ROLE: replica
+      DB_PEER: db1                   # clone and stream from db1
+      DB_APP_NAME: db2
+      POSTGRES_USER: myuser
+      POSTGRES_DB: pomodoro
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - pgdata2:/var/lib/postgresql/data
+    networks:
+      - app-network
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.db2 == true
 
 secrets:
   db_password:
@@ -77,3 +110,4 @@ networks:
 
 volumes:
   pgdata:
+  pgdata2:
