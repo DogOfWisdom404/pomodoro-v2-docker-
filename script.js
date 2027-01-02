@@ -422,6 +422,15 @@ function loadAudioFile(file) {
     }
 }
 
+// Load a track into the player without starting it
+function cueTrack(idx) {
+    state.music.currentTrack = idx;
+    audioPlayer.src = state.music.playlist[idx].url;
+    updateNowPlaying();
+    updatePlayIcon();
+    updatePlaylist();
+}
+
 function playTrack(idx) {
     if (idx < 0 || idx >= state.music.playlist.length) return;
     state.music.currentTrack = idx;
@@ -539,9 +548,9 @@ function loadRemotePlaylist() {
                 });
             });
             updatePlaylist(); // refresh UI
-            // Auto-play the first remote track if playlist is empty and we have tracks
+            // Select the first track, but do not play it until the user presses play
             if (state.music.playlist.length > 0 && !state.music.isPlaying) {
-                playTrack(0);
+                cueTrack(0);
             }
         })
         .catch(err => console.warn('Could not load remote playlist:', err));
